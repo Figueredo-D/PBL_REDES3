@@ -1,19 +1,20 @@
 # Contrato da API REST Interna entre os Servidores do Consórcio
 
-Este documento descreve a especificação formal da API REST exposta e consumida exclusivamente pelos servidores dos membros do consórcio VaiJunto (`SERVER_A`, `SERVER_B`, `SERVER_C`). 
+Este documento descreve a especificação formal da API REST interna exposta e consumida exclusivamente pelos servidores dos membros do consórcio VaiJunto (`SERVER_A`, `SERVER_B`, `SERVER_C` e `SERVER_D`).
 
-A comunicação com os clientes (motorista e passageiro) ocorre via protocolo de aplicação sobre TCP persistente, conectando-se cada cliente exclusivamente ao servidor da sua empresa de origem. A cooperação entre as empresas para busca consolidada, reserva atômica distribuída (Two-Phase Commit - 2PC), cancelamento com devolução de assentos e recuperação de transações é integralmente realizada através dos endpoints REST descritos a seguir.
+A comunicação com os clientes (motorista e passageiro) ocorre via protocolo de aplicação sobre TCP persistente (com assinatura Ed25519 nas operações críticas), conectando-se cada cliente exclusivamente ao servidor da sua empresa de origem. A cooperação entre as empresas para busca consolidada, reserva atômica distribuída (Two-Phase Commit - 2PC integrado ao Escrow da blockchain), cancelamento com devolução de assentos e recuperação de transações é realizada através dos endpoints `/internal/*` descritos a seguir. Os endpoints de consenso PBFT da blockchain (`/p2p/*`) compartilham a mesma porta HTTP interna (`:9080..:9083`) e estão especificados em [arquitetura-blockchain.md](./arquitetura-blockchain.md).
 
 ---
 
 ## 1. Convenções Gerais
 
 - **Protocolo e Formato**: Todas as requisições e respostas utilizam HTTP/1.1 com corpos formatados em JSON (`application/json; charset=utf-8`).
-- **Prefixo dos Recursos**: Todos os endpoints inter-servidores encontram-se sob o prefixo `/internal/` para isolamento de contexto e regras de firewall corporativo.
+- **Prefixos dos Recursos**: Na porta HTTP interna (`:9080..:9083`), os endpoints operacionais de caronas/2PC ficam sob `/internal/` e os endpoints de consenso PBFT ficam sob `/p2p/`.
 - **Identificadores Únicos Universais**:
   - **Caronas**: `{SERVER_ID}_RIDE_{NNNN}` (ex.: `SERVER_A_RIDE_0001`). O prefixo garante ausência de colisões entre os catálogos dos diferentes parceiros.
-  - **Transações Distribuídas**: `{COORDINATOR_ID}_TX_{UNIX_NANO}` (ex.: `SERVER_C_TX_1730000000000000000`), geradas pelo nó que coordena a reserva no momento em que o passageiro submete o pedido.
-  - **Reservas**: `{SERVER_ID}_BOOKING_{NNNN}` (ex.: `SERVER_C_BOOKING_0001`), registradas unicamente no servidor ao qual o passageiro está conectado.
+  - **Transações Distribuídas (2PC)**: `{COORDINATOR_ID}_TX_{UNIX_NANO}` (ex.: `SERVER_C_TX_1730000000000000000`), geradas pelo nó que coordena a reserva no momento em que o passageiro submete o pedido.
+  - **Reservas**: `{SERVER_ID}_BOOK_{NNNN}` ou `{SERVER_ID}_BOOK_{UNIX_NANO}` (quando sincronizada com o `booking_id` do `TX_RESERVE_ESCROW` na blockchain), registradas localmente no servidor ao qual o passageiro está conectado.
+  - **Usuários (`driver_token` / `passenger_token`)**: Chave pública Ed25519 em hexadecimal (64 caracteres), garantindo identidade global portável entre empresas.
 
 ### Formato de Erro Padronizado
 
@@ -229,7 +230,32 @@ Notificação de **devolução de assentos decorrente do cancelamento voluntári
 
 ---
 
-### 3.6. GET `/internal/transactions/decision`
+### 3.6. POST `/internal/notify-cancel-ride`
+
+Notificação enviada pelo servidor dono de uma carona para todos os parceiros do consórcio quando um motorista cancela sua oferta (`CANCEL_RIDE`). Cada parceiro marca como `CANCELLED_BY_DRIVER` todas as reservas locais de seus passageiros que continham aquela carona e dispara a devolução das vagas nos demais trechos do itinerário via `/internal/release`. Caso algum parceiro esteja offline, a notificação fica registrada em `pending_ride_cancels` e é reenviada automaticamente pela thread de recovery.
+
+- **Método**: `POST`
+- **Idempotência**: Sim.
+
+#### Corpo da Requisição (Request Body)
+```json
+{
+  "ride_id": "SERVER_A_RIDE_0001"
+}
+```
+
+#### Resposta de Sucesso (HTTP 200 OK)
+```json
+{
+  "status": "SUCCESS",
+  "message": "Cancelamento de carona processado.",
+  "data": "{\"affected_bookings\":2}"
+}
+```
+
+---
+
+### 3.7. GET `/internal/transactions/decision`
 
 Mecanismo essencial para o **Protocolo de Recuperação Pós-Queda (Crash Recovery)**. Quando um nó participante reinicia após uma interrupção súbita e encontra transações no estado pendente (`PREPARED`) em seu log em disco (`txlog.json`), ele consulta o coordenador daquela transação para descobrir o desfecho global registrado.
 
@@ -300,7 +326,7 @@ sequenceDiagram
         SB-->>SC: 200 OK {"status": "VOTE_COMMIT"}
     end
 
-    Note over SC: Todos votaram COMMIT!<br/>Grava Decisão em Disco: COMMIT (WAL)
+    Note over SC: Todos votaram COMMIT!<br/>1. Valida não-preempção Lamport e efetiva local<br/>2. Submete TX_RESERVE_ESCROW ao PBFT (quórum >= 3/4)<br/>3. Grava Decisão em Disco: COMMIT (WAL)
 
     rect rgb(235, 255, 235)
         Note over SC, SB: FASE 2: COMMIT (Efetivação)
@@ -313,8 +339,8 @@ sequenceDiagram
         SB-->>SC: 200 OK {"status": "SUCCESS"}
     end
 
-    Note over SC: Cria Reserva: SERVER_C_BOOKING_...<br/>Salva estado.json local
-    SC-->>P: 200 OK {"booking_id": "SERVER_C_BOOKING_0001"}
+    Note over SC: Cria Reserva (mesmo booking_id do Escrow)<br/>Salva estado.json local
+    SC-->>P: 200 OK {"booking_id": "SERVER_C_BOOK_...", "block_height": 5}
 ```
 
 ---

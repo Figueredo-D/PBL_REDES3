@@ -52,26 +52,28 @@ internal/
 
 ### 2.2. Pontos de acoplamento nos arquivos existentes (sem quebrar o 2PC)
 
-| Arquivo Existente | Papel Atual (Problema 2) | Acoplamento para o Problema 3 |
-|-------------------|--------------------------|-------------------------------|
-| `cmd/server/main.go` | Sobe `SERVER_A..C`, configura `PEERS` e inicia HTTP/TCP/Recovery. | Adicionar defaults de `SERVER_D` (`:8083` / `:9083`), carregar/gerar par de chaves Ed25519 do validador, carregar registro de chaves públicas dos 4 validadores e inicializar o motor `consensus.PBFTNode`. |
-| `internal/server/internal_http.go` | Expõe `/internal/rides`, `/internal/prepare`, `/internal/commit`, `/internal/abort`, `/internal/release`, `/internal/notify-cancel-ride`, `/internal/transactions/decision`. | Registrar as rotas `/p2p/propose`, `/p2p/vote`, `/p2p/chain`, `/p2p/status` e `/p2p/tx` no mesmo `http.ServeMux`. |
-| `internal/server/listener.go` | Orquestra `handleBook` (2PC), `handleCancelBooking`, `handleCancelRide`, `handleSearch` e ações locais. | **Preservar o 2PC de assentos** e acoplar o ledger nos pontos críticos (ver seção 2.3), além de adicionar handlers para `MINT`, `BURN`, `BALANCE`, `COMPLETE_TRIP`, `NO_SHOW`, `REPUTATION` e `AUDIT_*`. |
-| `internal/server/recovery.go` | Executa recovery do 2PC e devoluções pendentes a cada 5s. | Acoplar a chamada periódica de sincronização e verificação de integridade da blockchain (`SyncAndVerifyChain`). |
-| `internal/protocol/messages.go` | Define `Request`, `Response` e payloads TCP. | Adicionar campos de assinatura na `Request` (`PublicKey`, `Nonce`, `TimestampUnix`, `Signature`) e novos tipos de ação/payload sem quebrar ações já existentes. |
-| `cmd/driver-client/main.go` e `cmd/passenger-client/main.go` | Menus interativos TCP. | Gerenciar chaves Ed25519 do usuário e expor saldo/recarga/resgate, conclusão de viagem, cancelamento, *no-show*, avaliação/denúncia e auditoria. |
-| `docker-compose.yml` | Sobe `server_a`, `server_b`, `server_c` e clientes. | Adicionar `server_d` e configurar os 4 peers + chaves públicas dos validadores. |
+| Arquivo / Pacote | Papel no Sistema Atual (Problema 3) |
+|------------------|-------------------------------------|
+| `cmd/server/main.go` | Sobe `SERVER_A..D` (`:8080..:8083` TCP, `:9080..:9083` HTTP), deriva deterministicamente as chaves Ed25519 dos 4 validadores (`CONSORTIUM_SEED`), carrega `blockchain.json` e acopla o `consensus.PBFTNode`. |
+| `internal/server/auth.go` | Interceptor `RequestValidator` na entrada de `Server.route`: valida assinatura Ed25519, bloqueia *replay attacks* por `Nonce`, impede *impersonation* e restringe `MINT_CREDITS` a validadores autorizados. |
+| `internal/server/ledger_handlers.go` | Handlers TCP integrados ao PBFT: `REQUEST_DEPOSIT`, `MINT_CREDITS`, `BURN_CREDITS`, `GET_BALANCE`, `COMPLETE_TRIP`, `REPORT_NO_SHOW`, `SUBMIT_REPUTATION`, `GET_REPUTATION`, `AUDIT_ITINERARY`, `AUDIT_ACCOUNT` e `AUDIT_USER`. |
+| `internal/server/internal_http.go` | Expõe `/internal/*` (busca BFS, 2PC, devolução/cancelamento) e registra `/p2p/tx`, `/p2p/propose`, `/p2p/vote`, `/p2p/status` e `/p2p/chain` no mesmo `http.ServeMux`. |
+| `internal/server/listener.go` | Orquestra `handleBook` (2PC + Escrow obrigatório), `handleCancelBooking` (cancelamento on-chain obrigatório), `handleCancelRide` e `handleSearch` (enriquecido com reputação on-chain dos motoristas). |
+| `internal/server/recovery.go` | Executa recovery do 2PC, devoluções pendentes e chama `syncBlockchain()` → `pbft.SyncAndHeal()` a cada 5s para sincronização e auto-cura contra adulteração. |
+| `internal/protocol/messages.go` | Define `Request` (com `SenderPubKey`, `Nonce`, `Timestamp`, `Signature`), assinatura canônica (`SignRequest`/`VerifyRequestSignature`) e payloads das novas ações. |
+| `cmd/driver-client/main.go` e `cmd/passenger-client/main.go` | Portais CLI com geração/carregamento automático de carteiras Ed25519 em `data/wallets/`, seletor de 4 empresas e menus completos de finanças, reputação e auditoria. |
+| `cmd/auditor/main.go`, `cmd/blockchain-demo/main.go` e `cmd/simulator/main.go` | Ferramenta CLI de auditoria independente, demonstração enxuta dos 7 cenários e simulador geral completo (26 verificações de segurança, regras, carga concorrente, queda e adulteração). |
+| `docker-compose.yml` e `Dockerfile` | Orquestra os 4 contêineres isolados (`server_a..server_d`), clientes CLI e compila todos os binários estáticos. |
 
 ### 2.3. Integração Atômica: 2PC de Assentos + Escrow na Blockchain
 
-Para manter **100% da atomicidade de reservas** sem deixar assento preso nem crédito bloqueado em caso de falha, o `handleBook` em `internal/server/listener.go` segue exatamente esta ordem:
+Para manter **100% da atomicidade de reservas** sem deixar assento preso nem crédito bloqueado em caso de falha ou preempção de Lamport, o `handleBook` em `internal/server/listener.go` segue exatamente esta ordem:
 
-1. **Validação Prévia (Leitura Local do Ledger):** Verifica se a assinatura do passageiro é válida e se `Balances[passenger] >= totalAmountCents`. Se não houver saldo suficiente, recusa imediatamente (sem sequer iniciar o 2PC).
+1. **Validação Prévia Obrigatória (Leitura Local do Ledger):** Com o PBFT ativo, exige `signed_tx` (`TX_RESERVE_ESCROW`, retornando `ESCROW_REQUIRED` se ausente) e valida assinatura, nonce e `Balances[passenger] >= TotalCents` **antes** de travar qualquer assento.
 2. **Fase 1 do 2PC (`PREPARE`):** Executa `PrepareWithPriority` (Lamport) localmente e em todos os peers envolvidos nos trechos. Se qualquer trecho falhar ou perder precedência, aborta o 2PC — nenhum crédito foi tocado.
-3. **Consenso PBFT (`TX_RESERVE_ESCROW`):** Com todos os assentos garantidos em estado `PREPARED`, o servidor submete a transação `TX_RESERVE_ESCROW` assinada pelo passageiro ao PBFT.
-   - Se o consenso falhar (ex.: tentativa de gasto duplo simultâneo, nonce inválido ou saldo insuficiente na hora do bloco), o coordenador **aborta o 2PC** e devolve todos os assentos preparados.
-4. **Fase 2 do 2PC (`COMMIT`):** Somente após o bloco com `TX_RESERVE_ESCROW` atingir quórum ($\ge 3/4$) e ser finalizado na blockchain, o coordenador grava `DecisionCommit` no `txlog.json`, envia `COMMIT` aos peers e salva a reserva `CONFIRMED`.
-   - Se algum peer cair durante o `COMMIT`, a thread `recovery.go` existente garante a efetivação do assento consultando `GET /internal/transactions/decision`.
+3. **Verificação de Não-Preempção e Commit Local:** Confirma que a transação não foi preemptada por Lamport (`!txLog.IsAborted`) e efetiva o `txLog.Commit` local antes de gravar o escrow (garantindo zero overbooking sob alta concorrência).
+4. **Consenso PBFT (`TX_RESERVE_ESCROW`):** Submete a transação `TX_RESERVE_ESCROW` assinada pelo passageiro ao PBFT. Se o consenso falhar (ex.: gasto duplo concorrente), faz rollback das vagas locais e envia `2PC Abort` aos peers.
+5. **Fase 2 do 2PC (`COMMIT`):** Somente após o bloco com `TX_RESERVE_ESCROW` atingir quórum ($\ge 3/4$), grava `DecisionCommit` no `txlog.json`, envia `COMMIT` aos peers e salva a reserva `CONFIRMED` com o mesmo `booking_id` do escrow. Se algum peer cair durante o `COMMIT`, a thread `recovery.go` garante a efetivação consultando `GET /internal/transactions/decision`.
 
 ---
 
@@ -103,31 +105,31 @@ const (
 
 ### Regras Validadas por Todos os Nós
 
-1. **Economia de Tokens (`Saldo Zero` + `TX_MINT` / `TX_BURN`):**
+1. **Economia de Tokens (`Saldo Zero` + `REQUEST_DEPOSIT` / `TX_MINT` / `TX_BURN`):**
    - Toda conta nasce com saldo `0`.
-   - **`TX_MINT`:** Deve ser assinada exclusivamente pela chave privada de um dos **4 nós validadores autorizados** (`Validators[tx.FromPubKey]`). Qualquer `TX_MINT` assinada por conta comum é rejeitada. Incrementa `Balances[target]` e `TotalMinted`.
-   - **`TX_BURN`:** Assinada pelo próprio titular (motorista). Exige `Balances[from] >= amount` e `amount > 0`. Decrementa `Balances[from]` e incrementa `TotalBurned`.
+   - **Recarga (`REQUEST_DEPOSIT` → `TX_MINT`):** O passageiro envia um pedido `REQUEST_DEPOSIT` assinado com a **sua própria chave** para o servidor da sua empresa. O servidor da empresa (único detentor da chave privada validadora, nunca exposta ao cliente) valida o depósito e assina a `TX_MINT` submetendo-a ao PBFT. Qualquer tentativa direta de `MINT_CREDITS` ou `TX_MINT` assinada por conta comum é rejeitada (`UNAUTHORIZED_VALIDATOR`). Incrementa `Balances[target]` e `TotalMinted`.
+   - **`TX_BURN`:** Assinada pelo próprio titular (motorista). Exige `Balances[from] >= AmountCents` e `AmountCents > 0`. Decrementa `Balances[from]` e incrementa `TotalBurned`.
    - **Invariante de Conservação de Valor** (verificável a qualquer momento por qualquer auditor):
-     $$\sum \text{MINT} - \sum \text{BURN} = \sum_{u} \text{Balances}[u] + \sum_{e \in \text{LOCKED}} e.\text{TotalAmount}$$
+     $$\sum \text{MINT} - \sum \text{BURN} = \sum_{u} \text{Balances}[u] + \sum_{e \in \text{LOCKED}} e.\text{TotalCents}$$
 
 2. **Proteção contra Gasto Duplo e Replay:**
    - Toda transação carrega `Nonce` estritamente sequencial por conta (`tx.Nonce == state.Nonces[tx.FromPubKey] + 1`) e assinatura Ed25519 válida sobre o hash canônico da transação.
    - O débito do saldo disponível para o escrow ocorre atomicamente na aplicação do bloco: duas transações concorrentes tentando gastar o mesmo saldo nunca podem ambas ser válidas.
 
 3. **Escrow e Divisão Atômica (`TX_RESERVE_ESCROW` → `TX_COMPLETE_TRIP`):**
-   - `TX_RESERVE_ESCROW` (assinada pelo passageiro): exige `Balances[passenger] >= TotalAmount`, onde `TotalAmount == sum(seg.Amount)`. Debita `TotalAmount` de `Balances[passenger]` e cria `EscrowRecord` em estado `LOCKED`.
-   - `TX_COMPLETE_TRIP` (assinada pelo passageiro ou por validador autorizado mediante confirmação de embarque/conclusão): exige escrow em estado `LOCKED`. Em **uma única transição atômica**, marca o escrow como `COMPLETED` e credita `seg.Amount` em `Balances[seg.DriverPubKey]` para cada trecho.
+   - `TX_RESERVE_ESCROW` (assinada pelo passageiro): exige `Balances[passenger] >= TotalCents`, onde `TotalCents == sum(seg.AmountCents)`. Debita `TotalCents` de `Balances[passenger]` e cria `EscrowRecord` em estado `LOCKED`.
+   - `TX_COMPLETE_TRIP` (assinada pelo passageiro ou por validador autorizado mediante confirmação de embarque/conclusão): exige escrow em estado `LOCKED`. Em **uma única transição atômica**, marca o escrow como `COMPLETED` e credita `seg.AmountCents` em `Balances[seg.DriverPubKey]` para cada trecho.
 
 4. **Política de Cancelamento (`TX_CANCEL_TRIP`):**
-   - Exige escrow em estado `LOCKED` e assinatura do passageiro titular ou de um dos motoristas do itinerário.
+   - Exige escrow em estado `LOCKED` e assinatura do passageiro titular ou de um dos motoristas do itinerário (com PBFT ativo, `CANCEL_BOOKING` exige `signed_tx` obrigatório, retornando `CANCEL_TX_REQUIRED` se ausente).
    - **Se cancelado pelo passageiro:**
-     - Se `escrow.DepartureUnix - tx.TimestampUnix >= 7200` ($\ge 2$ horas): devolve **100%** (`TotalAmount`) ao passageiro.
+     - Se `escrow.DepartureUnix - tx.TimestampUnix >= 7200` ($\ge 2$ horas): devolve **100%** (`TotalCents`) ao passageiro.
      - Se `escrow.DepartureUnix - tx.TimestampUnix < 7200` ($< 2$ horas — cancelamento tardio):
-       - Para cada trecho `seg`: `driverShare := (seg.Amount * 30) / 100`, credita `driverShare` ao motorista do trecho e acumula `totalRetained += driverShare`.
-       - Devolve `refund := escrow.TotalAmount - totalRetained` ao passageiro (preservando 100% dos centavos sem perda por divisão inteira).
+       - Para cada trecho `seg`: `driverShare := (seg.AmountCents * 30) / 100`, credita `driverShare` ao motorista do trecho e acumula `totalRetained += driverShare`.
+       - Devolve `refund := escrow.TotalCents - totalRetained` ao passageiro (preservando 100% dos centavos sem perda por divisão inteira).
        - Registra automaticamente uma `ReputationEntry` de categoria `LATE_CANCEL` vinculada à `PassengerPubKey`.
    - **Se cancelado pelo motorista:**
-     - Devolve **100%** (`TotalAmount`) ao passageiro.
+     - Devolve **100%** (`TotalCents`) ao passageiro.
      - Registra automaticamente uma `ReputationEntry` de categoria `DRIVER_CANCEL` vinculada à `DriverPubKey` do motorista que cancelou.
 
 5. **Política de *No-Show* (`TX_NO_SHOW`):**
@@ -335,7 +337,7 @@ Todos os endpoints P2P trafegam JSON sobre HTTP/1.1 na porta interna do nó (`:9
 | `POST /p2p/tx` | Nó seguidor → Líder atual | `Transaction` | Encaminha uma transação assinada (recebida de um cliente) ao líder da view atual para iniciar uma rodada de proposta. |
 | `POST /p2p/propose` | Líder → Todos os Peers | `Block` (sem `CommitVotes`) | **Fase 1 (Propose):** Envia o bloco candidato. Cada peer valida `Height`, `PrevHash`, assinaturas das transações e executa a simulação determinística no `LedgerState`. Se válido, emite e faz broadcast de seu `Vote{Phase: PREPARE}`. |
 | `POST /p2p/vote` | Validador → Todos os Peers | `Vote` (`PREPARE` ou `COMMIT`) | **Fases 2 e 3 (Prepare / Commit):** Verifica a assinatura do validador. Ao acumular $\ge 3$ votos `PREPARE` distintos para o mesmo `(Height, BlockHash)`, o nó envia seu `Vote{Phase: COMMIT}`. Ao acumular $\ge 3$ votos `COMMIT` distintos, o nó anexa `CommitVotes` ao bloco, aplica ao `LedgerState` e persiste atomicamente em `blockchain.json`. |
-| `GET /p2p/status` | Qualquer Nó (Sync / Auditoria) | — | Retorna `{ "validator_id", "height", "tip_hash", "view" }` para comparação rápida de divergência entre os nós. |
+| `GET /p2p/status` | Qualquer Nó (Sync / Auditoria) | — | Retorna `{ "validator_id", "height", "tip_hash", "view", "corrupted" }` para comparação rápida de divergência entre os nós. |
 | `GET /p2p/chain` | Nó Divergente / Auditor | `?from=<height>` (opcional, padrão `0`) | Retorna a lista ordenada de blocos `[]Block` (cada um com seus `CommitVotes`) para validação completa e ressincronização. |
 
 ### Eleição Determinística de Líder e Tolerância a Líder Offline
