@@ -2,7 +2,8 @@
 
 > **Disciplina:** TEC502 — Problema 3 (VAIJUNTO com Blockchain)  
 > **Linguagem:** Go 1.22 (`stdlib` apenas — zero dependências externas no `go.mod`)  
-> **Modelo:** Blockchain Permissionada de Consórcio com PBFT Simplificado ($N = 4, f = 1$)
+> **Modelo:** Blockchain Permissionada de Consórcio com PBFT Simplificado ($N = 4, f = 1$)  
+> **Guia Conceitual, Elementos, Garantias e Limites:** [Guia Completo da Blockchain do VaiJunto](./guia-blockchain.md)
 
 Este documento formaliza a arquitetura da camada de livro-razão distribuído (blockchain) acoplada ao consórcio VaiJunto, definindo:
 1. Onde cada novo componente se acopla à estrutura atual sem quebrar a atomicidade das reservas (2PC).

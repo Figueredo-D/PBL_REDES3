@@ -288,8 +288,9 @@ PBL_REDES3/
 │   ├── concurrency/        # Relógio lógico de Lamport e fila de requisições
 │   └── server/             # Listener TCP, auth anti-replay, ledger handlers, HTTP interno e recovery
 ├── docs/
-│   ├── arquitetura-blockchain.md
-│   └── api-rest-consorcio.md
+│   ├── guia-blockchain.md           # Guia completo: elementos, gestão no código, garantias, limites e modelo (com diagramas)
+│   ├── arquitetura-blockchain.md    # Especificação técnica: structs, regras determinísticas e endpoints /p2p/*
+│   └── api-rest-consorcio.md        # Contrato da API REST interna (/internal/*) e 2PC com Lamport
 ├── Dockerfile
 ├── docker-compose.yml
 ├── go.mod                  # Zero dependências externas (Go 1.22 stdlib)
