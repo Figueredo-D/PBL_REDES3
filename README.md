@@ -10,20 +10,33 @@ Sistema distribuído de caronas compartilhadas entre **quatro empresas independe
 
 ## Sumário
 
-1. [Arquitetura do Consórcio](#1-arquitetura-do-consórcio)
-2. [Conceitos e Garantias de Segurança](#2-conceitos-e-garantias-de-segurança)
-3. [Regras de Negócio Determinísticas](#3-regras-de-negócio-determinísticas)
-4. [Pré-requisitos](#4-pré-requisitos)
-5. [Execução Local (Go direto)](#5-execução-local-go-direto)
-6. [Execução com Docker Compose (4 contêineres isolados)](#6-execução-com-docker-compose-4-contêineres-isolados)
-7. [Execução em 4 Máquinas Distintas do Laboratório](#7-execução-em-4-máquinas-distintas-do-laboratório)
-8. [Usando os Clientes Interativos e o Auditor](#8-usando-os-clientes-interativos-e-o-auditor)
-9. [Scripts de Teste e Demonstração da Arguição](#9-scripts-de-teste-e-demonstração-da-arguição)
-10. [Estrutura do Projeto](#10-estrutura-do-projeto)
+1. [Documentação Técnica (`docs/`)](#1-documentação-técnica-docs)
+2. [Arquitetura do Consórcio](#2-arquitetura-do-consórcio)
+3. [Conceitos e Garantias de Segurança](#3-conceitos-e-garantias-de-segurança)
+4. [Regras de Negócio Determinísticas](#4-regras-de-negócio-determinísticas)
+5. [Pré-requisitos](#5-pré-requisitos)
+6. [Execução Local (Go direto)](#6-execução-local-go-direto)
+7. [Execução com Docker Compose (4 contêineres isolados)](#7-execução-com-docker-compose-4-contêineres-isolados)
+8. [Execução em 4 Máquinas Distintas do Laboratório (100% Docker)](#8-execução-em-4-máquinas-distintas-do-laboratório-100-docker)
+9. [Usando os Clientes Interativos e o Auditor (Docker e Go)](#9-usando-os-clientes-interativos-e-o-auditor-docker-e-go)
+10. [Scripts de Teste e Demonstração da Arguição](#10-scripts-de-teste-e-demonstração-da-arguição)
+11. [Estrutura do Projeto](#11-estrutura-do-projeto)
 
 ---
 
-## 1. Arquitetura do Consórcio
+## 1. Documentação Técnica (`docs/`)
+
+Todo o detalhamento teórico, arquitetural e de contratos de comunicação do projeto está organizado na pasta [`docs/`](./docs/):
+
+| Documento | O que Faz | O que Lista e Detalha |
+| :--- | :--- | :--- |
+| **[`docs/guia-blockchain.md`](./docs/guia-blockchain.md)** | Explica de ponta a ponta **como funciona a blockchain** do VaiJunto, por que esse modelo foi escolhido, suas garantias formais e seus limites operacionais. | • Catálogo completo dos **12 elementos da blockchain** (Carteira, Chaves Ed25519, Serialização Canônica + SHA-256, Transações, Nonce, Blocos, Bloco Gênese, Votos PBFT/`CommitVotes`, `blockchain.json`, `LedgerState`, Motor PBFT e `SyncAndHeal`/Auditoria)<br/>• **Mapa exato no código** de onde carteiras, chaves, transações e histórico são criados e gerenciados<br/>• Diagramas Mermaid (topologia, elementos, encadeamento, sequência PBFT, estados do Escrow, 3 linhas de defesa contra adulteração e 3 zonas de operação)<br/>• Comparação com outros modelos (Banco Centralizado, PoW, Raft/Paxos, PoA) e por que $N = 4$<br/>• **8 critérios de garantia**, cenários em que **funciona vs. não funciona**, limitações conhecidas e matriz de testes |
+| **[`docs/arquitetura-blockchain.md`](./docs/arquitetura-blockchain.md)** | Especificação técnica da camada blockchain e do acoplamento com o sistema existente de caronas (2PC). | • Topologia dos 4 validadores (`SERVER_A..D`) e portas TCP/HTTP<br/>• Mapa de acoplamento dos pacotes em `internal/` e integração atômica **2PC + Escrow**<br/>• Constantes determinísticas (`internal/blockchain/rules.go`) e regras de negócio on-chain<br/>• Modelagem completa dos **`structs` Go** (`Transaction`, 7 payloads, `Vote`, `Block`, `EscrowRecord`, `ReputationEntry`, `LedgerState`)<br/>• Contrato dos endpoints P2P (`/p2p/tx`, `/p2p/propose`, `/p2p/vote`, `/p2p/status`, `/p2p/chain`) e fluxo de auto-cura |
+| **[`docs/api-rest-consorcio.md`](./docs/api-rest-consorcio.md)** | Especificação formal da **API REST interna** (`/internal/*`) usada na comunicação entre as empresas do consórcio. | • Convenções de IDs, formato de erro e precedência distribuída via **Relógio Lógico de Lamport**<br/>• Contrato completo de cada endpoint: `GET /internal/rides`, `POST /internal/prepare`, `POST /internal/commit`, `POST /internal/abort`, `POST /internal/release`, `POST /internal/notify-cancel-ride` e `GET /internal/transactions/decision`<br/>• Tabela de códigos HTTP e da aplicação (`NO_SEATS`, `LOWER_PRIORITY`, etc.)<br/>• Diagramas de sequência Mermaid para Global Commit, Abort Global e Crash Recovery pós-queda |
+
+---
+
+## 2. Arquitetura do Consórcio
 
 ```text
                       CONSÓRCIO VAIJUNTO (PBFT N=4, Quórum 3/4)
@@ -48,7 +61,7 @@ Sistema distribuído de caronas compartilhadas entre **quatro empresas independe
 
 ---
 
-## 2. Conceitos e Garantias de Segurança
+## 3. Conceitos e Garantias de Segurança
 
 Esta seção explicita os fundamentos técnicos que sustentam a segurança e a auditabilidade do sistema (substituindo o relatório técnico):
 
@@ -88,7 +101,7 @@ $$N \ge 3f + 1 \implies \text{para } f = 1,\; N = 4 \text{ nós e quórum } Q = 
 
 ---
 
-## 3. Regras de Negócio Determinísticas
+## 4. Regras de Negócio Determinísticas
 
 Todas as regras utilizam exclusivamente o `TimestampUnix` assinado dentro da transação (nunca `time.Now()` local na validação):
 
@@ -103,14 +116,14 @@ Todas as regras utilizam exclusivamente o `TimestampUnix` assinado dentro da tra
 
 ---
 
-## 4. Pré-requisitos
+## 5. Pré-requisitos
 
-* **Go 1.22+** (para execução local e testes): `go version`
-* **Docker + Docker Compose v2+** (para execução em contêineres isolados): `docker compose version`
+* **Docker + Docker Compose v2+** (recomendado para o laboratório — não exige Go instalado nas máquinas): `docker --version` / `docker compose version`
+* **Go 1.22+** (opcional, apenas para execução local direta e testes `go test`): `go version`
 
 ---
 
-## 5. Execução Local (Go direto)
+## 6. Execução Local (Go direto)
 
 Abra 4 terminais na raiz do repositório e suba os 4 nós validadores:
 
@@ -138,7 +151,7 @@ curl http://localhost:9083/p2p/status
 
 ---
 
-## 6. Execução com Docker Compose (4 contêineres isolados)
+## 7. Execução com Docker Compose (4 contêineres isolados)
 
 ```bash
 # Compila e sobe os 4 validadores (server_a..server_d) + clientes
@@ -162,9 +175,15 @@ docker compose down
 
 ---
 
-## 7. Execução em 4 Máquinas Distintas do Laboratório
+## 8. Execução em 4 Máquinas Distintas do Laboratório (100% Docker)
 
-Suponha 4 PCs no laboratório (LARSID/LADICA) com IPs `172.16.201.XX` (`SERVER_A`), `.XX` (`SERVER_B`), `.XX` (`SERVER_C`) e `.XX` (`SERVER_D`) — basta copiar o comando abaixo e substituir os últimos dois dígitos (`XX`) pelos números das máquinas. Em cada máquina, construa a imagem e rode seu contêiner isolado:
+No laboratório (LARSID/LADICA), todo o sistema (servidores, clientes e auditor) pode ser executado **exclusivamente com Docker**, sem necessidade de instalar Go nas máquinas.
+
+Suponha 4 PCs na sub-rede `172.16.201.XX` (`SERVER_A`, `SERVER_B`, `SERVER_C` e `SERVER_D`) — basta copiar o comando abaixo e substituir os últimos dois dígitos (`XX`) pelos números reais de cada máquina.
+
+### 8.1. Subindo os 4 Servidores Validadores
+
+Em cada máquina, construa a imagem do servidor:
 
 ```bash
 docker build --target server -t vaijunto-server .
@@ -202,39 +221,84 @@ docker run -d --name server_d -p 8083:8083 -p 9083:9083 \
   -v "$(pwd)/data/SERVER_D:/app/data/SERVER_D" vaijunto-server
 ```
 
-*(As chaves públicas dos 4 validadores são derivadas deterministicamente via `CONSORTIUM_SEED`, eliminando cópia manual de arquivos entre as máquinas. Lembre-se de liberar as portas 8080–8083 e 9080–9083 no firewall.)*
+*(As chaves públicas dos 4 validadores são derivadas deterministicamente via `CONSORTIUM_SEED`, eliminando cópia manual de arquivos entre as máquinas. Lembre-se de liberar as portas `8080–8083` e `9080–9083` no firewall.)*
+
+Verifique a saúde do consenso em qualquer máquina:
+```bash
+curl http://172.16.201.XX:9080/p2p/status
+```
 
 ---
 
-## 8. Usando os Clientes Interativos e o Auditor
+## 9. Usando os Clientes Interativos e o Auditor (Docker e Go)
 
-### Cliente Motorista (`cmd/driver-client`)
+As interfaces CLI do Motorista e do Passageiro possuem menus agrupados, cards financeiros e exibição de itinerários, reservas, caronas e auditorias em **tabelas Unicode**. A busca de itinerários filtra por **origem, destino e data** (sem restrição de horário entre trechos).
+
+### 9.1. Rodando os Clientes e o Auditor via Docker (Recomendado no Laboratório)
+
+Construa as imagens uma única vez na máquina onde desejar abrir os clientes:
 ```bash
-go run cmd/driver-client/main.go
+docker build --target driver-client -t vaijunto-driver .
+docker build --target passenger-client -t vaijunto-passenger .
+docker build --target auditor -t vaijunto-auditor .
 ```
-Gera/carrega automaticamente sua carteira Ed25519 em `data/wallets/` e permite ofertar/listar/cancelar caronas, consultar saldo e extrato, resgatar créditos (`TX_BURN`), registrar ausência de passageiro (`TX_NO_SHOW`), consultar reputação portável e auditar itinerários.
 
-### Cliente Passageiro (`cmd/passenger-client`)
+**Abrir Portal do Motorista (Docker):**
 ```bash
-go run cmd/passenger-client/main.go
+docker run -it --rm \
+  -e SERVER_A_ADDR="172.16.201.XX:8080" \
+  -e SERVER_B_ADDR="172.16.201.XX:8081" \
+  -e SERVER_C_ADDR="172.16.201.XX:8082" \
+  -e SERVER_D_ADDR="172.16.201.XX:8083" \
+  -v "$(pwd)/data/wallets:/app/data/wallets" \
+  vaijunto-driver
 ```
-Gera/carrega automaticamente sua carteira Ed25519 e permite solicitar recarga (`TX_MINT`), buscar itinerários (exibindo reputação on-chain dos motoristas), reservar com 2PC + Escrow atômico, cancelar com regras de 2h aplicadas pela rede, concluir viagem (split atômico), avaliar/denunciar motoristas, registrar ausência de motorista e auditar a blockchain.
 
-### Auditor Independente (`cmd/auditor`)
-Consulta diretamente os endpoints `/p2p/status` e `/p2p/chain` dos nós, valida criptograficamente todos os blocos (SHA-256 + quórum $\ge 3/4$ + conservação de valor) sem depender de nenhuma empresa:
+**Abrir Portal do Passageiro (Docker):**
 ```bash
-# Auditoria geral dos 4 nós locais
-go run cmd/auditor/main.go
+docker run -it --rm \
+  -e SERVER_A_ADDR="172.16.201.XX:8080" \
+  -e SERVER_B_ADDR="172.16.201.XX:8081" \
+  -e SERVER_C_ADDR="172.16.201.XX:8082" \
+  -e SERVER_D_ADDR="172.16.201.XX:8083" \
+  -v "$(pwd)/data/wallets:/app/data/wallets" \
+  vaijunto-passenger
+```
 
-# Auditar itinerário, conta ou reputação específica (local ou em IPs remotos)
-go run cmd/auditor/main.go \
+**Executar Auditor Independente (Docker):**
+```bash
+# Auditoria geral dos 4 nós do laboratório
+docker run --rm vaijunto-auditor \
+  -nodes "http://172.16.201.XX:9080,http://172.16.201.XX:9081,http://172.16.201.XX:9082,http://172.16.201.XX:9083"
+
+# Auditar um itinerário específico (booking_id)
+docker run --rm vaijunto-auditor \
   -nodes "http://172.16.201.XX:9080,http://172.16.201.XX:9081,http://172.16.201.XX:9082,http://172.16.201.XX:9083" \
   -booking SERVER_C_BOOK_001
 ```
 
+*(O volume `-v "$(pwd)/data/wallets:/app/data/wallets"` garante que as carteiras Ed25519 dos usuários fiquem salvas no disco da máquina mesmo após fechar o contêiner.)*
+
+### 9.2. O que Cada Portal Oferece (e Execução Local via Go)
+
+* **Cliente Motorista (`cmd/driver-client`):** gera/carrega automaticamente sua carteira Ed25519 em `data/wallets/` e permite ofertar/listar/cancelar caronas, consultar saldo e extrato on-chain, resgatar créditos (`TX_BURN`), registrar ausência de passageiro (`TX_NO_SHOW`), consultar reputação portável e auditar itinerários.
+  ```bash
+  go run cmd/driver-client/main.go
+  ```
+* **Cliente Passageiro (`cmd/passenger-client`):** gera/carrega automaticamente sua carteira Ed25519 e permite solicitar recarga (`TX_MINT`), buscar itinerários por origem/destino/data (exibindo reputação on-chain dos motoristas em tabela), reservar com 2PC + Escrow atômico, cancelar com regras de 2h aplicadas pela rede, concluir viagem (split atômico), avaliar/denunciar motoristas, registrar ausência de motorista e auditar a blockchain.
+  ```bash
+  go run cmd/passenger-client/main.go
+  ```
+* **Auditor Independente (`cmd/auditor`):** consulta diretamente os endpoints `/p2p/status` e `/p2p/chain` dos nós, valida criptograficamente todos os blocos (SHA-256 + quórum $\ge 3/4$ + conservação de valor) sem depender de nenhuma empresa:
+  ```bash
+  go run cmd/auditor/main.go \
+    -nodes "http://172.16.201.XX:9080,http://172.16.201.XX:9081,http://172.16.201.XX:9082,http://172.16.201.XX:9083" \
+    -booking SERVER_C_BOOK_001
+  ```
+
 ---
 
-## 9. Scripts de Teste e Demonstração da Arguição
+## 10. Scripts de Teste e Demonstração da Arguição
 
 ### Simulador Geral Completo da Apresentação (`cmd/simulator`)
 Executa uma bateria completa de testes cobrindo **todos os requisitos, ataques de segurança, regras de negócio, carga concorrente, queda de nó, adulteração manual e auditoria independente**:
@@ -262,19 +326,19 @@ Cobre:
 * `internal/crypto` — geração/persistência Ed25519, serialização canônica, assinatura válida, rejeição de 1 byte adulterado e falsificação de chave.
 * `internal/blockchain` — economia de tokens, conservação de valor, gasto duplo, escrow + split, regras de cancelamento ($\ge 2$h e $< 2$h), *no-show*, reputação *append-only* e detecção de adulteração em disco.
 * `internal/consensus` — consenso PBFT com 4 nós, operação com 1 nó offline + sync, rejeição de bloco adulterado e auto-cura automática.
-* `internal/domain` — precedência e preempção de Lamport no 2PC.
+* `internal/domain` — busca de itinerários por data (BFS), precedência e preempção de Lamport no 2PC.
 * `internal/server` — validação anti-replay/assinatura na entrada, cancelamento multi-servidor e fluxo E2E completo nos 4 servidores.
 
 ---
 
-## 10. Estrutura do Projeto
+## 11. Estrutura do Projeto
 
 ```text
 PBL_REDES3/
 ├── cmd/
 │   ├── server/             # Servidor validador (TCP + HTTP REST + P2P PBFT)
-│   ├── driver-client/      # Portal CLI do Motorista com carteira Ed25519
-│   ├── passenger-client/   # Portal CLI do Passageiro com carteira Ed25519
+│   ├── driver-client/      # Portal CLI do Motorista com carteira Ed25519 e interface tabelada
+│   ├── passenger-client/   # Portal CLI do Passageiro com carteira Ed25519 e interface tabelada
 │   ├── auditor/            # Auditor independente da blockchain
 │   ├── blockchain-demo/    # Demonstração enxuta dos 7 cenários da arguição
 │   └── simulator/          # Simulador geral completo (segurança, regras, carga concorrente, falha e adulteração)
@@ -282,7 +346,8 @@ PBL_REDES3/
 │   ├── crypto/             # Carteiras Ed25519, SHA-256 e serialização canônica
 │   ├── blockchain/         # Regras determinísticas, structs, máquina de estados e cadeia
 │   ├── consensus/          # Motor PBFT (Propose/Prepare/Commit), P2P HTTP e SyncAndHeal
-│   ├── domain/             # Caronas, BFS de itinerários, repositório e log 2PC/Lamport
+│   ├── cliui/              # Componentes visuais CLI (tabelas Unicode ANSI-safe, cards, menus e badges)
+│   ├── domain/             # Caronas, BFS de itinerários por data, repositório e log 2PC/Lamport
 │   ├── protocol/           # Mensagens TCP e assinatura canônica de Requests
 │   ├── cluster/            # Cliente REST interno entre empresas
 │   ├── concurrency/        # Relógio lógico de Lamport e fila de requisições
