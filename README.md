@@ -164,7 +164,7 @@ docker compose down
 
 ## 7. Execução em 4 Máquinas Distintas do Laboratório
 
-Suponha 4 PCs no laboratório (LARSID/LADICA) com IPs `192.168.1.10` (`SERVER_A`), `.11` (`SERVER_B`), `.12` (`SERVER_C`) e `.13` (`SERVER_D`). Em cada máquina, construa a imagem e rode seu contêiner isolado:
+Suponha 4 PCs no laboratório (LARSID/LADICA) com IPs `172.16.201.XX` (`SERVER_A`), `.XX` (`SERVER_B`), `.XX` (`SERVER_C`) e `.XX` (`SERVER_D`) — basta copiar o comando abaixo e substituir os últimos dois dígitos (`XX`) pelos números das máquinas. Em cada máquina, construa a imagem e rode seu contêiner isolado:
 
 ```bash
 docker build --target server -t vaijunto-server .
@@ -174,7 +174,7 @@ docker build --target server -t vaijunto-server .
 ```bash
 docker run -d --name server_a -p 8080:8080 -p 9080:9080 \
   -e SERVER_ID=SERVER_A -e CLIENT_PORT=8080 -e INTERNAL_PORT=9080 \
-  -e PEERS="SERVER_B=http://192.168.1.11:9081,SERVER_C=http://192.168.1.12:9082,SERVER_D=http://192.168.1.13:9083" \
+  -e PEERS="SERVER_B=http://172.16.201.XX:9081,SERVER_C=http://172.16.201.XX:9082,SERVER_D=http://172.16.201.XX:9083" \
   -v "$(pwd)/data/SERVER_A:/app/data/SERVER_A" vaijunto-server
 ```
 
@@ -182,7 +182,7 @@ docker run -d --name server_a -p 8080:8080 -p 9080:9080 \
 ```bash
 docker run -d --name server_b -p 8081:8081 -p 9081:9081 \
   -e SERVER_ID=SERVER_B -e CLIENT_PORT=8081 -e INTERNAL_PORT=9081 \
-  -e PEERS="SERVER_A=http://192.168.1.10:9080,SERVER_C=http://192.168.1.12:9082,SERVER_D=http://192.168.1.13:9083" \
+  -e PEERS="SERVER_A=http://172.16.201.XX:9080,SERVER_C=http://172.16.201.XX:9082,SERVER_D=http://172.16.201.XX:9083" \
   -v "$(pwd)/data/SERVER_B:/app/data/SERVER_B" vaijunto-server
 ```
 
@@ -190,7 +190,7 @@ docker run -d --name server_b -p 8081:8081 -p 9081:9081 \
 ```bash
 docker run -d --name server_c -p 8082:8082 -p 9082:9082 \
   -e SERVER_ID=SERVER_C -e CLIENT_PORT=8082 -e INTERNAL_PORT=9082 \
-  -e PEERS="SERVER_A=http://192.168.1.10:9080,SERVER_B=http://192.168.1.11:9081,SERVER_D=http://192.168.1.13:9083" \
+  -e PEERS="SERVER_A=http://172.16.201.XX:9080,SERVER_B=http://172.16.201.XX:9081,SERVER_D=http://172.16.201.XX:9083" \
   -v "$(pwd)/data/SERVER_C:/app/data/SERVER_C" vaijunto-server
 ```
 
@@ -198,7 +198,7 @@ docker run -d --name server_c -p 8082:8082 -p 9082:9082 \
 ```bash
 docker run -d --name server_d -p 8083:8083 -p 9083:9083 \
   -e SERVER_ID=SERVER_D -e CLIENT_PORT=8083 -e INTERNAL_PORT=9083 \
-  -e PEERS="SERVER_A=http://192.168.1.10:9080,SERVER_B=http://192.168.1.11:9081,SERVER_C=http://192.168.1.12:9082" \
+  -e PEERS="SERVER_A=http://172.16.201.XX:9080,SERVER_B=http://172.16.201.XX:9081,SERVER_C=http://172.16.201.XX:9082" \
   -v "$(pwd)/data/SERVER_D:/app/data/SERVER_D" vaijunto-server
 ```
 
@@ -228,7 +228,7 @@ go run cmd/auditor/main.go
 
 # Auditar itinerário, conta ou reputação específica (local ou em IPs remotos)
 go run cmd/auditor/main.go \
-  -nodes "http://192.168.1.10:9080,http://192.168.1.11:9081,http://192.168.1.12:9082,http://192.168.1.13:9083" \
+  -nodes "http://172.16.201.XX:9080,http://172.16.201.XX:9081,http://172.16.201.XX:9082,http://172.16.201.XX:9083" \
   -booking SERVER_C_BOOK_001
 ```
 
@@ -244,8 +244,8 @@ go run cmd/simulator/main.go
 
 # Modo contra servidores já rodando (localmente ou em 4 PCs do laboratório)
 go run cmd/simulator/main.go -standalone=false \
-  -servers "192.168.1.10:8080,192.168.1.11:8081,192.168.1.12:8082,192.168.1.13:8083" \
-  -http "http://192.168.1.10:9080,http://192.168.1.11:9081,http://192.168.1.12:9082,http://192.168.1.13:9083" \
+  -servers "172.16.201.XX:8080,172.16.201.XX:8081,172.16.201.XX:8082,172.16.201.XX:8083" \
+  -http "http://172.16.201.XX:9080,http://172.16.201.XX:9081,http://172.16.201.XX:9082,http://172.16.201.XX:9083" \
   -workers 12 -seats 4
 ```
 

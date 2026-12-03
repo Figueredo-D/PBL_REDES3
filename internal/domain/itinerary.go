@@ -114,14 +114,8 @@ func FindItineraries(rides []*Ride, filter SearchFilter) []ItineraryResult {
 				continue
 			}
 
-			// Validação temporal das conexões:
-			// A segunda carona não pode partir antes da primeira carona
-			if len(current.Edges) > 0 {
-				lastEdge := current.Edges[len(current.Edges)-1]
-				if edge.Ride.ID != lastEdge.Ride.ID && edge.Ride.Time < lastEdge.Ride.Time {
-					continue
-				}
-			}
+			// A busca considera apenas a data (já filtrada acima), origem, destino e vagas disponíveis,
+			// sem restringir conexões pelo horário de partida.
 
 			// Copia os trechos anteriores e adiciona o novo trecho
 			newEdges := append([]GraphEdge{}, current.Edges...)

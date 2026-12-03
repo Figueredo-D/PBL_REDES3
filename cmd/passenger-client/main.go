@@ -11,24 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Figueredo-D/PBL_REDES/internal/blockchain"
+	"github.com/Figueredo-D/PBL_REDES/internal/cliui"
 	"github.com/Figueredo-D/PBL_REDES/internal/crypto"
 	"github.com/Figueredo-D/PBL_REDES/internal/domain"
 	"github.com/Figueredo-D/PBL_REDES/internal/protocol"
-)
-
-const (
-	colorReset  = "\033[0m"
-	colorBold   = "\033[1m"
-	colorDim    = "\033[2m"
-	colorRed    = "\033[31m"
-	colorGreen  = "\033[32m"
-	colorYellow = "\033[33m"
-	colorBlue   = "\033[34m"
-	colorCyan   = "\033[36m"
-	colorWhite  = "\033[97m"
 )
 
 type Client struct {
@@ -145,17 +133,8 @@ func selectAndConnect(scanner *bufio.Scanner, initialAddr string) (*Client, stri
 
 	for {
 		if serverAddr == "" {
-			fmt.Println()
-			fmt.Printf("%s+==============================================================================+%s\n", colorCyan, colorReset)
-			fmt.Printf("%s|%s                 %sSELECIONE O SERVIDOR DO CONSORCIO (EMPRESA)%s                  %s|%s\n", colorCyan, colorReset, colorBold, colorReset, colorCyan, colorReset)
-			fmt.Printf("%s+------------------------------------------------------------------------------+%s\n", colorCyan, colorReset)
-			fmt.Printf("%s|%s   %s[1]%s  Empresa A  -  Servidor A   %s(%-22s)%s                   %s|%s\n", colorCyan, colorReset, colorBold+colorGreen, colorReset, colorDim, addrA, colorReset, colorCyan, colorReset)
-			fmt.Printf("%s|%s   %s[2]%s  Empresa B  -  Servidor B   %s(%-22s)%s                   %s|%s\n", colorCyan, colorReset, colorBold+colorBlue, colorReset, colorDim, addrB, colorReset, colorCyan, colorReset)
-			fmt.Printf("%s|%s   %s[3]%s  Empresa C  -  Servidor C   %s(%-22s)%s                   %s|%s\n", colorCyan, colorReset, colorBold+colorYellow, colorReset, colorDim, addrC, colorReset, colorCyan, colorReset)
-			fmt.Printf("%s|%s   %s[4]%s  Empresa D  -  Servidor D   %s(%-22s)%s                   %s|%s\n", colorCyan, colorReset, colorBold+colorCyan, colorReset, colorDim, addrD, colorReset, colorCyan, colorReset)
-			fmt.Printf("%s|%s   %s[5]%s  Outro endereco (Host:Porta remoto)                                    %s|%s\n", colorCyan, colorReset, colorBold, colorReset, colorCyan, colorReset)
-			fmt.Printf("%s+==============================================================================+%s\n", colorCyan, colorReset)
-			fmt.Printf(" %s>%s Escolha o servidor (1-5) [padrao: 1]: ", colorCyan+colorBold, colorReset)
+			cliui.RenderServerSelector(addrA, addrB, addrC, addrD)
+			cliui.Prompt("Escolha o servidor (1-5) [padrão: 1]: ")
 
 			if !scanner.Scan() {
 				os.Exit(0)
@@ -168,7 +147,7 @@ func selectAndConnect(scanner *bufio.Scanner, initialAddr string) (*Client, stri
 			case "4":
 				serverAddr, nodeLabel = addrD, "SERVER_D"
 			case "5":
-				fmt.Printf(" %s>%s Digite o endereco do servidor (ex: 192.168.1.10:8080): ", colorCyan+colorBold, colorReset)
+				cliui.Prompt("Endereço do servidor (ex.: 172.16.201.XX:8080): ")
 				if !scanner.Scan() {
 					os.Exit(0)
 				}
@@ -200,17 +179,17 @@ func selectAndConnect(scanner *bufio.Scanner, initialAddr string) (*Client, stri
 		if err == nil {
 			return client, serverAddr, nodeLabel
 		}
-		fmt.Printf("\n %s[ERRO DE CONEXAO]%s Nao foi possivel conectar em %s(%s)%s: %v\n",
-			colorRed+colorBold, colorReset, colorBold, serverAddr, colorReset, err)
+		cliui.PrintError("CONEXÃO", fmt.Sprintf("Não foi possível conectar em %s: %v", serverAddr, err))
 		serverAddr = ""
 	}
 }
 
 func loadPassengerWallet(scanner *bufio.Scanner, currentName string) (*crypto.Wallet, string) {
+	fmt.Println()
 	if currentName != "" {
-		fmt.Printf("\n %s>%s Digite o nome do Passageiro (Enter para manter [%s]): ", colorCyan+colorBold, colorReset, currentName)
+		cliui.Prompt(fmt.Sprintf("Nome do Passageiro (Enter para manter [%s]): ", currentName))
 	} else {
-		fmt.Printf("\n %s>%s Digite seu nome/identificador de Passageiro (carteira Ed25519): ", colorCyan+colorBold, colorReset)
+		cliui.Prompt("Nome/identificador do Passageiro (carteira Ed25519): ")
 	}
 	if !scanner.Scan() {
 		os.Exit(0)
@@ -233,56 +212,53 @@ func loadPassengerWallet(scanner *bufio.Scanner, currentName string) (*crypto.Wa
 
 	w, err := crypto.LoadOrCreateWallet(walletPath, name, crypto.RolePassenger)
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s Falha ao inicializar carteira: %v\n", colorRed, colorReset, err)
+		cliui.PrintError("CARTEIRA", fmt.Sprintf("Falha ao inicializar carteira: %v", err))
 		os.Exit(1)
 	}
 	return w, name
 }
 
-func shortKey(pub string) string {
-	if len(pub) <= 16 {
-		return pub
+func printMainMenu(name string, wallet *crypto.Wallet, nodeLabel, serverAddr string) {
+	meta := []string{
+		fmt.Sprintf("%sPassageiro:%s %s%s%s  %s|%s  %sCarteira:%s %s%s%s",
+			cliui.Dim, cliui.Reset, cliui.Bold+cliui.White, name, cliui.Reset,
+			cliui.Dim, cliui.Reset,
+			cliui.Dim, cliui.Reset, cliui.Cyan, cliui.ShortKey(wallet.PublicKey), cliui.Reset),
+		fmt.Sprintf("%sEmpresa:%s    %s%s%s  %s(%s)%s",
+			cliui.Dim, cliui.Reset, cliui.BrightGrn+cliui.Bold, nodeLabel, cliui.Reset,
+			cliui.Dim, serverAddr, cliui.Reset),
 	}
-	return pub[:8] + "..." + pub[len(pub)-8:]
-}
 
-func printWelcomeBanner() {
-	fmt.Println()
-	fmt.Printf("%s+==============================================================================+%s\n", colorCyan, colorReset)
-	fmt.Printf("%s|%s          %sVAIJUNTO COM BLOCKCHAIN - CONSORCIO DE CARONAS (PBFT)%s               %s|%s\n", colorCyan, colorReset, colorBold+colorWhite, colorReset, colorCyan, colorReset)
-	fmt.Printf("%s|%s                     %sPORTAL INTERATIVO DO PASSAGEIRO%s                          %s|%s\n", colorCyan, colorReset, colorCyan+colorBold, colorReset, colorCyan, colorReset)
-	fmt.Printf("%s+==============================================================================+%s\n", colorCyan, colorReset)
-}
+	groups := []cliui.MenuGroup{
+		{
+			Title: "VIAGENS & RESERVAS",
+			Items: []cliui.MenuItem{
+				{Key: "1", Color: cliui.BrightGrn + cliui.Bold, Label: "Buscar e Reservar Itinerários (BFS + 2PC + Escrow)"},
+				{Key: "2", Color: cliui.BrightCyn + cliui.Bold, Label: "Minhas Reservas Efetuadas"},
+				{Key: "3", Color: cliui.BrightYel + cliui.Bold, Label: "Cancelar Reserva (Regras 2h na Blockchain)"},
+				{Key: "4", Color: cliui.BrightGrn + cliui.Bold, Label: "Concluir Viagem e Liberar Pagamento (Split Atômico)"},
+			},
+		},
+		{
+			Title: "FINANCEIRO & REPUTAÇÃO (BLOCKCHAIN)",
+			Items: []cliui.MenuItem{
+				{Key: "5", Color: cliui.Blue + cliui.Bold, Label: "Saldo & Recarga de Créditos (TX_MINT via Empresa)"},
+				{Key: "6", Color: cliui.BrightCyn + cliui.Bold, Label: "Avaliar ou Denunciar Motorista (TX_REPUTATION)"},
+				{Key: "7", Color: cliui.BrightYel + cliui.Bold, Label: "Registrar Ausência de Motorista (TX_NO_SHOW)"},
+			},
+		},
+		{
+			Title: "AUDITORIA & SESSÃO",
+			Items: []cliui.MenuItem{
+				{Key: "8", Color: cliui.Blue + cliui.Bold, Label: "Auditoria Independente (Conta / Itinerário / Usuário)"},
+				{Key: "9", Color: cliui.White + cliui.Bold, Label: "Trocar de Servidor / Trocar Passageiro"},
+				{Key: "0", Color: cliui.BrightRed + cliui.Bold, Label: "Encerrar Sessão"},
+			},
+		},
+	}
 
-func printMenuItem(key, keyColor, label string) {
-	const innerWidth = 78
-	const labelWidth = innerWidth - 9
-	fmt.Printf("%s|%s    %s[%s]%s  %s%s|%s\n",
-		colorCyan, colorReset,
-		keyColor, key, colorReset,
-		padRight(label, labelWidth),
-		colorCyan, colorReset)
-}
-
-func printMainMenu(name string, wallet *crypto.Wallet, nodeLabel string) {
-	statusLine := fmt.Sprintf("Passageiro: [%s] (%s) | Empresa: [%s]", name, shortKey(wallet.PublicKey), nodeLabel)
-	fmt.Println()
-	fmt.Printf("%s+==============================================================================+%s\n", colorCyan, colorReset)
-	fmt.Printf("%s|%s  %s%s%s  %s|%s\n", colorCyan, colorReset, colorBold+colorWhite, padRight("PAINEL DO PASSAGEIRO", 74), colorReset, colorCyan, colorReset)
-	fmt.Printf("%s|%s  %s%s%s  %s|%s\n", colorCyan, colorReset, colorDim, padRight(statusLine, 74), colorReset, colorCyan, colorReset)
-	fmt.Printf("%s+------------------------------------------------------------------------------+%s\n", colorCyan, colorReset)
-	printMenuItem("1", colorBold+colorGreen, "Buscar e Reservar Itinerarios (BFS + 2PC + Escrow Blockchain)")
-	printMenuItem("2", colorBold+colorCyan, "Minhas Reservas Efetuadas")
-	printMenuItem("3", colorBold+colorYellow, "Cancelar Reserva (Regras 2h na Blockchain)")
-	printMenuItem("4", colorBold+colorGreen, "Concluir Viagem e Liberar Pagamento (Split Atomico)")
-	printMenuItem("5", colorBold+colorBlue, "Saldo & Recarga de Creditos (TX_MINT via Empresa)")
-	printMenuItem("6", colorBold+colorCyan, "Avaliar ou Denunciar Motorista (TX_REPUTATION)")
-	printMenuItem("7", colorBold+colorYellow, "Registrar Ausencia de Motorista (TX_NO_SHOW)")
-	printMenuItem("8", colorBold+colorBlue, "Auditoria Independente (Itinerario / Conta / Usuario)")
-	printMenuItem("9", colorBold, "Trocar de Servidor / Trocar Passageiro")
-	printMenuItem("0", colorBold+colorRed, "Encerrar Sessao")
-	fmt.Printf("%s+==============================================================================+%s\n", colorCyan, colorReset)
-	fmt.Printf(" %s>%s Escolha uma opcao (0-9): ", colorCyan+colorBold, colorReset)
+	cliui.PrintMenuBox("PAINEL DO PASSAGEIRO", meta, groups, cliui.Cyan)
+	cliui.Prompt("Escolha uma opção (0-9): ")
 }
 
 func fetchLedgerNonce(client *Client, wallet *crypto.Wallet) uint64 {
@@ -300,7 +276,7 @@ func fetchLedgerNonce(client *Client, wallet *crypto.Wallet) uint64 {
 func main() {
 	scanner := bufio.NewScanner(os.Stdin)
 
-	printWelcomeBanner()
+	cliui.PrintBanner("PORTAL DO PASSAGEIRO", "Blockchain Permissionada PBFT • Carteira Ed25519", cliui.Cyan)
 	wallet, passengerName := loadPassengerWallet(scanner, "")
 
 	var initialAddr string
@@ -312,18 +288,17 @@ func main() {
 		initialAddr = resolveServerAddr(env)
 	}
 
-	client, _, nodeLabel := selectAndConnect(scanner, initialAddr)
+	client, serverAddr, nodeLabel := selectAndConnect(scanner, initialAddr)
 	defer func() {
 		if client != nil {
 			client.Close()
 		}
 	}()
 
-	fmt.Printf("\n %s[CONECTADO]%s Passageiro %s[%s]%s | Chave Publica: %s%s%s\n",
-		colorGreen+colorBold, colorReset, colorBold, passengerName, colorReset, colorCyan, wallet.PublicKey, colorReset)
+	cliui.PrintSuccess(fmt.Sprintf("Conectado como %s (%s) em %s", passengerName, cliui.ShortKey(wallet.PublicKey), nodeLabel))
 
 	for {
-		printMainMenu(passengerName, wallet, nodeLabel)
+		printMainMenu(passengerName, wallet, nodeLabel, serverAddr)
 		if !scanner.Scan() {
 			return
 		}
@@ -331,29 +306,38 @@ func main() {
 		switch strings.TrimSpace(scanner.Text()) {
 		case "1":
 			handleSearchAndBook(client, scanner, wallet, nodeLabel)
+			cliui.WaitContinue(scanner)
 		case "2":
 			handleListBookings(client, wallet)
+			cliui.WaitContinue(scanner)
 		case "3":
 			handleCancelBooking(client, scanner, wallet)
+			cliui.WaitContinue(scanner)
 		case "4":
 			handleCompleteTrip(client, scanner, wallet)
+			cliui.WaitContinue(scanner)
 		case "5":
 			handleBalanceAndMint(client, scanner, wallet, nodeLabel)
+			cliui.WaitContinue(scanner)
 		case "6":
 			handleSubmitReputation(client, scanner, wallet)
+			cliui.WaitContinue(scanner)
 		case "7":
 			handleReportDriverNoShow(client, scanner, wallet)
+			cliui.WaitContinue(scanner)
 		case "8":
 			handleAuditMenu(client, scanner, wallet)
+			cliui.WaitContinue(scanner)
 		case "9":
 			wallet, passengerName = loadPassengerWallet(scanner, passengerName)
 			client.Close()
-			client, _, nodeLabel = selectAndConnect(scanner, "")
+			client, serverAddr, nodeLabel = selectAndConnect(scanner, "")
 		case "0":
-			fmt.Printf("\n %sSessao do passageiro encerrada com seguranca. Boa viagem!%s\n\n", colorCyan+colorBold, colorReset)
+			cliui.PrintInfo("Sessão do passageiro encerrada com segurança. Boa viagem!")
+			fmt.Println()
 			return
 		default:
-			fmt.Printf("\n %s[!] Opcao invalida. Digite um numero entre 0 e 9.%s\n", colorYellow, colorReset)
+			cliui.PrintWarn("Opção inválida. Digite um número entre 0 e 9.")
 		}
 	}
 }
@@ -367,20 +351,20 @@ func parseDepartureUnix(dateStr, timeStr string) int64 {
 }
 
 func handleSearchAndBook(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet, nodeLabel string) {
-	fmt.Printf("\n %s--- BUSCAR E RESERVAR ITINERARIOS ---%s\n", colorGreen+colorBold, colorReset)
-	fmt.Printf(" %s>%s Origem: ", colorCyan+colorBold, colorReset)
+	cliui.PrintSection("BUSCAR E RESERVAR ITINERÁRIOS", cliui.Green)
+	cliui.Prompt("Origem: ")
 	if !scanner.Scan() {
 		return
 	}
 	origin := strings.TrimSpace(scanner.Text())
 
-	fmt.Printf(" %s>%s Destino: ", colorCyan+colorBold, colorReset)
+	cliui.Prompt("Destino: ")
 	if !scanner.Scan() {
 		return
 	}
 	dest := strings.TrimSpace(scanner.Text())
 
-	fmt.Printf(" %s>%s Data (AAAA-MM-DD): ", colorCyan+colorBold, colorReset)
+	cliui.Prompt("Data (AAAA-MM-DD): ")
 	if !scanner.Scan() {
 		return
 	}
@@ -390,7 +374,7 @@ func handleSearchAndBook(client *Client, scanner *bufio.Scanner, wallet *crypto.
 		Origin: origin, Destination: dest, Date: date,
 	})
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("REDE", err.Error())
 		return
 	}
 	if resp.Status != "SUCCESS" {
@@ -401,22 +385,14 @@ func handleSearchAndBook(client *Client, scanner *bufio.Scanner, wallet *crypto.
 	var itins []domain.ItineraryResult
 	_ = json.Unmarshal([]byte(resp.Data), &itins)
 	if len(itins) == 0 {
-		fmt.Println(" Nenhum itinerario encontrado para os filtros informados.")
+		cliui.PrintWarn("Nenhum itinerário encontrado para os filtros informados.")
 		return
 	}
 
-	fmt.Printf("\n %sItinerarios encontrados (%d):%s\n", colorBold, len(itins), colorReset)
-	for i, it := range itins {
-		fmt.Printf("\n [%d] Total: R$ %.2f | Saida: %s | Vagas: %d\n", i+1, it.TotalPrice, it.DepartureTime, it.AvailableSeats)
-		for _, seg := range it.Segments {
-			rep := it.DriverReputations[seg.DriverToken]
-			fmt.Printf("     - %s -> %s (%s) | R$ %.2f | Motorista: %s | Nota: %.1f (%d aval., %d den., %d faltas)\n",
-				seg.From, seg.To, seg.CompanyID, seg.Price, shortKey(seg.DriverToken),
-				rep.AverageRating, rep.TotalRatings, rep.Complaints, rep.NoShows)
-		}
-	}
+	cliui.RenderItineraries(itins)
 
-	fmt.Printf("\n %s>%s Escolha o numero do itinerario para reservar (Enter para cancelar): ", colorCyan+colorBold, colorReset)
+	fmt.Println()
+	cliui.Prompt("Escolha o número do itinerário para reservar (Enter para cancelar): ")
 	if !scanner.Scan() {
 		return
 	}
@@ -451,7 +427,7 @@ func handleSearchAndBook(client *Client, scanner *bufio.Scanner, wallet *crypto.
 		Segments:      escrowSegs,
 	})
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s Falha ao assinar escrow: %v\n", colorRed, colorReset, err)
+		cliui.PrintError("ASSINATURA", fmt.Sprintf("Falha ao assinar escrow: %v", err))
 		return
 	}
 
@@ -461,7 +437,7 @@ func handleSearchAndBook(client *Client, scanner *bufio.Scanner, wallet *crypto.
 	}
 	respBook, err := client.Send(protocol.ActionBookItinerary, wallet, true, bookPayload)
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("REDE", err.Error())
 		return
 	}
 	printServerResponse(respBook)
@@ -470,23 +446,49 @@ func handleSearchAndBook(client *Client, scanner *bufio.Scanner, wallet *crypto.
 func handleListBookings(client *Client, wallet *crypto.Wallet) []*domain.Booking {
 	resp, err := client.Send(protocol.ActionListBookings, wallet, false, nil)
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("REDE", err.Error())
 		return nil
 	}
 	var bookings []*domain.Booking
 	_ = json.Unmarshal([]byte(resp.Data), &bookings)
 
-	fmt.Printf("\n %s--- MINHAS RESERVAS (%d) ---%s\n", colorCyan+colorBold, len(bookings), colorReset)
+	cliui.PrintSection(fmt.Sprintf("MINHAS RESERVAS (%d)", len(bookings)), cliui.Cyan)
 	if len(bookings) == 0 {
-		fmt.Println(" Nenhuma reserva registrada nesta empresa.")
+		cliui.PrintInfo("Nenhuma reserva registrada nesta empresa.")
 		return nil
 	}
+
+	rows := make([][]string, 0, len(bookings))
 	for i, b := range bookings {
-		fmt.Printf(" [%d] %s | Status: [%s] | Total: R$ %.2f\n", i+1, b.ID, b.Status, b.Itinerary.TotalPrice)
-		for _, seg := range b.Itinerary.Segments {
-			fmt.Printf("     - %s -> %s (%s) | Motorista: %s\n", seg.From, seg.To, seg.CompanyID, shortKey(seg.DriverToken))
+		route := "-"
+		companies := make([]string, 0, len(b.Itinerary.Segments))
+		compSet := make(map[string]bool)
+		if len(b.Itinerary.Segments) > 0 {
+			cities := []string{b.Itinerary.Segments[0].From}
+			for _, seg := range b.Itinerary.Segments {
+				cities = append(cities, seg.To)
+				if !compSet[seg.CompanyID] {
+					compSet[seg.CompanyID] = true
+					companies = append(companies, seg.CompanyID)
+				}
+			}
+			route = strings.Join(cities, " → ")
 		}
+		rows = append(rows, []string{
+			cliui.BrightCyn + cliui.Bold + fmt.Sprintf("[%d]", i+1) + cliui.Reset,
+			cliui.Bold + b.ID + cliui.Reset,
+			cliui.StatusBadge(b.Status),
+			route,
+			cliui.Dim + strings.Join(companies, ", ") + cliui.Reset,
+			cliui.BrightGrn + cliui.Bold + cliui.FormatMoneyFloat(b.Itinerary.TotalPrice) + cliui.Reset,
+		})
 	}
+	cliui.PrintTable(
+		[]string{"#", "Booking ID", "Status", "Rota", "Empresas", "Total"},
+		rows,
+		[]bool{false, false, false, false, false, true},
+		cliui.Cyan,
+	)
 	return bookings
 }
 
@@ -495,7 +497,8 @@ func handleCancelBooking(client *Client, scanner *bufio.Scanner, wallet *crypto.
 	if len(bookings) == 0 {
 		return
 	}
-	fmt.Printf("\n %s>%s Numero (#) ou booking_id para cancelar: ", colorCyan+colorBold, colorReset)
+	fmt.Println()
+	cliui.Prompt("Número (#) ou booking_id para cancelar (Enter para voltar): ")
 	if !scanner.Scan() {
 		return
 	}
@@ -515,7 +518,7 @@ func handleCancelBooking(client *Client, scanner *bufio.Scanner, wallet *crypto.
 		Reason:    "Cancelamento solicitado pelo passageiro",
 	})
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("ASSINATURA", err.Error())
 		return
 	}
 	rawTx, _ := json.Marshal(tx)
@@ -525,7 +528,7 @@ func handleCancelBooking(client *Client, scanner *bufio.Scanner, wallet *crypto.
 		SignedTx:  string(rawTx),
 	})
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("REDE", err.Error())
 		return
 	}
 	printServerResponse(resp)
@@ -536,7 +539,8 @@ func handleCompleteTrip(client *Client, scanner *bufio.Scanner, wallet *crypto.W
 	if len(bookings) == 0 {
 		return
 	}
-	fmt.Printf("\n %s>%s Numero (#) ou booking_id da viagem concluida: ", colorCyan+colorBold, colorReset)
+	fmt.Println()
+	cliui.Prompt("Número (#) ou booking_id da viagem concluída (Enter para voltar): ")
 	if !scanner.Scan() {
 		return
 	}
@@ -554,12 +558,12 @@ func handleCompleteTrip(client *Client, scanner *bufio.Scanner, wallet *crypto.W
 		BookingID: bookingID,
 	})
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("ASSINATURA", err.Error())
 		return
 	}
 	resp, err := client.Send(protocol.ActionCompleteTrip, wallet, true, tx)
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("REDE", err.Error())
 		return
 	}
 	printServerResponse(resp)
@@ -568,7 +572,7 @@ func handleCompleteTrip(client *Client, scanner *bufio.Scanner, wallet *crypto.W
 func handleBalanceAndMint(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet, nodeLabel string) {
 	resp, err := client.Send(protocol.ActionGetBalance, wallet, false, nil)
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("REDE", err.Error())
 		return
 	}
 	var bal struct {
@@ -579,12 +583,15 @@ func handleBalanceAndMint(client *Client, scanner *bufio.Scanner, wallet *crypto
 	}
 	_ = json.Unmarshal([]byte(resp.Data), &bal)
 
-	fmt.Printf("\n %s--- SALDO & RECARGA (TX_MINT) ---%s\n", colorBlue+colorBold, colorReset)
-	fmt.Printf(" Saldo Livre:       R$ %.2f\n", float64(bal.BalanceCents)/100.0)
-	fmt.Printf(" Preso em Escrow:   R$ %.2f\n", float64(bal.EscrowCents)/100.0)
-	fmt.Printf(" Nonce Confirmado:  %d | Altura da Blockchain: #%d\n", bal.Nonce, bal.BlockHeight)
+	cliui.PrintKeyValueCard("SALDO & RECARGA (TX_MINT)", cliui.Blue, [][2]string{
+		{"Saldo Livre", cliui.BrightGrn + cliui.Bold + cliui.FormatMoneyCents(bal.BalanceCents) + cliui.Reset},
+		{"Preso em Escrow", cliui.BrightCyn + cliui.FormatMoneyCents(bal.EscrowCents) + cliui.Reset},
+		{"Nonce Confirmado", fmt.Sprintf("%d", bal.Nonce)},
+		{"Altura Blockchain", fmt.Sprintf("#%d", bal.BlockHeight)},
+	})
 
-	fmt.Printf("\n %s>%s Deseja solicitar recarga (R$) pela empresa %s? (Enter para voltar): ", colorCyan+colorBold, colorReset, nodeLabel)
+	fmt.Println()
+	cliui.Prompt(fmt.Sprintf("Deseja solicitar recarga (R$) pela empresa %s? (Enter para voltar): ", nodeLabel))
 	if !scanner.Scan() {
 		return
 	}
@@ -594,7 +601,7 @@ func handleBalanceAndMint(client *Client, scanner *bufio.Scanner, wallet *crypto
 	}
 	val, err := strconv.ParseFloat(strings.ReplaceAll(raw, ",", "."), 64)
 	if err != nil || val <= 0 {
-		fmt.Printf(" %s[ERRO]%s Valor invalido.\n", colorRed, colorReset)
+		cliui.PrintError("VALOR", "Valor inválido.")
 		return
 	}
 
@@ -607,27 +614,27 @@ func handleBalanceAndMint(client *Client, scanner *bufio.Scanner, wallet *crypto
 		ReferenceID:  fmt.Sprintf("PIX_%d", time.Now().Unix()),
 	})
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("REDE", err.Error())
 		return
 	}
 	printServerResponse(mintResp)
 }
 
 func handleSubmitReputation(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet) {
-	fmt.Printf("\n %s--- AVALIAR OU DENUNCIAR MOTORISTA (TX_REPUTATION) ---%s\n", colorCyan+colorBold, colorReset)
-	fmt.Printf(" %s>%s ID da reserva (booking_id): ", colorCyan+colorBold, colorReset)
+	cliui.PrintSection("AVALIAR OU DENUNCIAR MOTORISTA (TX_REPUTATION)", cliui.Cyan)
+	cliui.Prompt("ID da reserva (booking_id): ")
 	if !scanner.Scan() {
 		return
 	}
 	bookingID := strings.TrimSpace(scanner.Text())
 
-	fmt.Printf(" %s>%s Chave publica do motorista avaliado: ", colorCyan+colorBold, colorReset)
+	cliui.Prompt("Chave pública do motorista avaliado: ")
 	if !scanner.Scan() {
 		return
 	}
 	targetPub := strings.TrimSpace(scanner.Text())
 
-	fmt.Printf(" %s>%s Tipo ([1] Avaliacao 1-5 | [2] Denuncia): ", colorCyan+colorBold, colorReset)
+	cliui.Prompt("Tipo ([1] Avaliação 1-5 | [2] Denúncia): ")
 	if !scanner.Scan() {
 		return
 	}
@@ -636,14 +643,14 @@ func handleSubmitReputation(client *Client, scanner *bufio.Scanner, wallet *cryp
 	if strings.TrimSpace(scanner.Text()) == "2" {
 		cat = blockchain.RepComplaint
 	} else {
-		fmt.Printf(" %s>%s Nota (1 a 5): ", colorCyan+colorBold, colorReset)
+		cliui.Prompt("Nota (1 a 5): ")
 		if !scanner.Scan() {
 			return
 		}
 		score, _ = strconv.Atoi(strings.TrimSpace(scanner.Text()))
 	}
 
-	fmt.Printf(" %s>%s Comentario: ", colorCyan+colorBold, colorReset)
+	cliui.Prompt("Comentário: ")
 	if !scanner.Scan() {
 		return
 	}
@@ -658,32 +665,32 @@ func handleSubmitReputation(client *Client, scanner *bufio.Scanner, wallet *cryp
 		Comment:      comment,
 	})
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("ASSINATURA", err.Error())
 		return
 	}
 	resp, err := client.Send(protocol.ActionSubmitReputation, wallet, true, tx)
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("REDE", err.Error())
 		return
 	}
 	printServerResponse(resp)
 }
 
 func handleReportDriverNoShow(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet) {
-	fmt.Printf("\n %s--- REGISTRAR AUSENCIA DE MOTORISTA (TX_NO_SHOW) ---%s\n", colorYellow+colorBold, colorReset)
-	fmt.Printf(" %s>%s ID da reserva (booking_id): ", colorCyan+colorBold, colorReset)
+	cliui.PrintSection("REGISTRAR AUSÊNCIA DE MOTORISTA (TX_NO_SHOW)", cliui.Yellow)
+	cliui.Prompt("ID da reserva (booking_id): ")
 	if !scanner.Scan() {
 		return
 	}
 	bookingID := strings.TrimSpace(scanner.Text())
 
-	fmt.Printf(" %s>%s Chave publica do motorista ausente: ", colorCyan+colorBold, colorReset)
+	cliui.Prompt("Chave pública do motorista ausente: ")
 	if !scanner.Scan() {
 		return
 	}
 	absentPub := strings.TrimSpace(scanner.Text())
 
-	fmt.Printf(" %s>%s Motivo: ", colorCyan+colorBold, colorReset)
+	cliui.Prompt("Motivo: ")
 	if !scanner.Scan() {
 		return
 	}
@@ -697,48 +704,75 @@ func handleReportDriverNoShow(client *Client, scanner *bufio.Scanner, wallet *cr
 		Reason:       reason,
 	})
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("ASSINATURA", err.Error())
 		return
 	}
 	resp, err := client.Send(protocol.ActionReportNoShow, wallet, true, tx)
 	if err != nil {
-		fmt.Printf(" %s[ERRO]%s %v\n", colorRed, colorReset, err)
+		cliui.PrintError("REDE", err.Error())
 		return
 	}
 	printServerResponse(resp)
 }
 
 func handleAuditMenu(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet) {
-	fmt.Printf("\n %s--- AUDITORIA INDEPENDENTE DA BLOCKCHAIN ---%s\n", colorBlue+colorBold, colorReset)
-	fmt.Println(" [1] Auditar minha conta (saldo, escrow, extrato e conservacao)")
-	fmt.Println(" [2] Auditar um itinerario (booking_id)")
-	fmt.Println(" [3] Auditar reputacao de qualquer usuario (chave publica)")
-	fmt.Printf(" %s>%s Opcao: ", colorCyan+colorBold, colorReset)
+	cliui.PrintSection("AUDITORIA INDEPENDENTE DA BLOCKCHAIN", cliui.Blue)
+	cliui.PrintTable(
+		[]string{"Op.", "Consulta"},
+		[][]string{
+			{cliui.BrightGrn + cliui.Bold + "[1]" + cliui.Reset, "Auditar minha conta (saldo, escrow, extrato e conservação)"},
+			{cliui.BrightCyn + cliui.Bold + "[2]" + cliui.Reset, "Auditar um itinerário específico (booking_id)"},
+			{cliui.BrightYel + cliui.Bold + "[3]" + cliui.Reset, "Auditar reputação de qualquer usuário (chave pública)"},
+		},
+		[]bool{false, false},
+		cliui.Blue,
+	)
+	cliui.Prompt("Opção: ")
 	if !scanner.Scan() {
 		return
 	}
 	switch strings.TrimSpace(scanner.Text()) {
 	case "1":
 		resp, err := client.Send(protocol.ActionAuditAccount, wallet, false, map[string]string{"pub_key": wallet.PublicKey})
-		if err == nil {
-			fmt.Println(resp.Data)
+		if err != nil {
+			cliui.PrintError("REDE", err.Error())
+			return
 		}
+		if resp.Status != "SUCCESS" {
+			printServerResponse(resp)
+			return
+		}
+		cliui.RenderAccountAudit(resp.Data, wallet.PublicKey)
 	case "2":
-		fmt.Printf(" %s>%s booking_id: ", colorCyan+colorBold, colorReset)
+		cliui.Prompt("booking_id: ")
 		if scanner.Scan() {
 			resp, err := client.Send(protocol.ActionAuditItinerary, wallet, false, map[string]string{"booking_id": strings.TrimSpace(scanner.Text())})
-			if err == nil {
-				fmt.Println(resp.Data)
+			if err != nil {
+				cliui.PrintError("REDE", err.Error())
+				return
 			}
+			if resp.Status != "SUCCESS" {
+				printServerResponse(resp)
+				return
+			}
+			cliui.RenderItineraryAudit(resp.Data)
 		}
 	case "3":
-		fmt.Printf(" %s>%s Chave publica do usuario: ", colorCyan+colorBold, colorReset)
+		cliui.Prompt("Chave pública do usuário: ")
 		if scanner.Scan() {
 			resp, err := client.Send(protocol.ActionAuditUser, wallet, false, map[string]string{"target_pub_key": strings.TrimSpace(scanner.Text())})
-			if err == nil {
-				fmt.Println(resp.Data)
+			if err != nil {
+				cliui.PrintError("REDE", err.Error())
+				return
 			}
+			if resp.Status != "SUCCESS" {
+				printServerResponse(resp)
+				return
+			}
+			cliui.RenderReputationAudit(resp.Data)
 		}
+	default:
+		cliui.PrintWarn("Opção inválida.")
 	}
 }
 
@@ -747,16 +781,8 @@ func printServerResponse(resp *protocol.Response) {
 		return
 	}
 	if resp.Status == "SUCCESS" {
-		fmt.Printf("\n %s[OK]%s %s\n", colorGreen+colorBold, colorReset, resp.Message)
+		cliui.PrintSuccess(resp.Message)
 	} else {
-		fmt.Printf("\n %s[ERRO %s]%s %s\n", colorRed+colorBold, resp.Code, colorReset, resp.Message)
+		cliui.PrintError(resp.Code, resp.Message)
 	}
-}
-
-func padRight(s string, width int) string {
-	l := utf8.RuneCountInString(s)
-	if l >= width {
-		return s[:width]
-	}
-	return s + strings.Repeat(" ", width-l)
 }
