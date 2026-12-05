@@ -273,6 +273,74 @@ func fetchLedgerNonce(client *Client, wallet *crypto.Wallet) uint64 {
 	return data.Nonce
 }
 
+func findBooking(client *Client, wallet *crypto.Wallet, bookingID string) (*domain.Booking, error) {
+	resp, err := client.Send(protocol.ActionListBookings, wallet, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Status != "SUCCESS" {
+		return nil, fmt.Errorf("%s", resp.Message)
+	}
+	var bookings []*domain.Booking
+	if err := json.Unmarshal([]byte(resp.Data), &bookings); err != nil {
+		return nil, err
+	}
+	for _, b := range bookings {
+		if b.ID == bookingID {
+			return b, nil
+		}
+	}
+	return nil, fmt.Errorf("reserva %s não encontrada nesta empresa", bookingID)
+}
+
+// resolveDriverKey descobre a chave pública do motorista a partir da reserva.
+// Se a reserva tiver mais de um motorista (itinerário com várias caronas),
+// pede para escolher o trecho. Se não achar, cai no prompt manual.
+func resolveDriverKey(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet, bookingID string) (string, bool) {
+	b, err := findBooking(client, wallet, bookingID)
+	if err == nil {
+		var keys, labels []string
+		seen := map[string]bool{}
+		for _, seg := range b.Itinerary.Segments {
+			if seg.DriverToken == "" || seen[seg.DriverToken] {
+				continue
+			}
+			seen[seg.DriverToken] = true
+			keys = append(keys, seg.DriverToken)
+			labels = append(labels, fmt.Sprintf("%s → %s", seg.From, seg.To))
+		}
+		switch len(keys) {
+		case 1:
+			return keys[0], true
+		case 0:
+			// segue para o fallback
+		default:
+			cliui.PrintInfo("Esta reserva tem mais de um motorista:")
+			for i, l := range labels {
+				fmt.Printf("  [%d] %s (%s)\n", i+1, l, cliui.ShortKey(keys[i]))
+			}
+			cliui.Prompt("Escolha o motorista (#): ")
+			if !scanner.Scan() {
+				return "", false
+			}
+			idx, err := strconv.Atoi(strings.TrimSpace(scanner.Text()))
+			if err != nil || idx < 1 || idx > len(keys) {
+				cliui.PrintError("ESCOLHA", "Opção inválida.")
+				return "", false
+			}
+			return keys[idx-1], true
+		}
+	}
+
+	cliui.PrintWarn("Não foi possível obter o motorista pela reserva; informe a chave manualmente.")
+	cliui.Prompt("Chave pública do motorista: ")
+	if !scanner.Scan() {
+		return "", false
+	}
+	key := strings.TrimSpace(scanner.Text())
+	return key, key != ""
+}
+
 func main() {
 	scanner := bufio.NewScanner(os.Stdin)
 
@@ -628,11 +696,11 @@ func handleSubmitReputation(client *Client, scanner *bufio.Scanner, wallet *cryp
 	}
 	bookingID := strings.TrimSpace(scanner.Text())
 
-	cliui.Prompt("Chave pública do motorista avaliado: ")
-	if !scanner.Scan() {
+	//trocando solicitação de chave pública do motorista para função que resolve automaticamente
+	targetPub, ok := resolveDriverKey(client, scanner, wallet, bookingID)
+	if !ok {
 		return
 	}
-	targetPub := strings.TrimSpace(scanner.Text())
 
 	cliui.Prompt("Tipo ([1] Avaliação 1-5 | [2] Denúncia): ")
 	if !scanner.Scan() {
@@ -684,11 +752,11 @@ func handleReportDriverNoShow(client *Client, scanner *bufio.Scanner, wallet *cr
 	}
 	bookingID := strings.TrimSpace(scanner.Text())
 
-	cliui.Prompt("Chave pública do motorista ausente: ")
-	if !scanner.Scan() {
+	//trocando solicitação de chave pública do motorista para função que resolve automaticamente
+	absentPub, ok := resolveDriverKey(client, scanner, wallet, bookingID)
+	if !ok {
 		return
 	}
-	absentPub := strings.TrimSpace(scanner.Text())
 
 	cliui.Prompt("Motivo: ")
 	if !scanner.Scan() {
