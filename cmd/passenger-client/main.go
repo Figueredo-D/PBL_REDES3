@@ -273,72 +273,81 @@ func fetchLedgerNonce(client *Client, wallet *crypto.Wallet) uint64 {
 	return data.Nonce
 }
 
-func findBooking(client *Client, wallet *crypto.Wallet, bookingID string) (*domain.Booking, error) {
-	resp, err := client.Send(protocol.ActionListBookings, wallet, false, nil)
-	if err != nil {
-		return nil, err
+// selectBooking exibe as reservas numeradas, lê a escolha do usuário e
+// devolve a reserva correspondente. Retorna nil se não houver reservas,
+// se o usuário cancelar (Enter) ou se a entrada for inválida.
+func selectBooking(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet) *domain.Booking {
+	bookings := handleListBookings(client, wallet)
+	if len(bookings) == 0 {
+		return nil
 	}
-	if resp.Status != "SUCCESS" {
-		return nil, fmt.Errorf("%s", resp.Message)
+	fmt.Println()
+	cliui.Prompt("Número (#) da reserva (Enter para voltar): ")
+	if !scanner.Scan() {
+		return nil
 	}
-	var bookings []*domain.Booking
-	if err := json.Unmarshal([]byte(resp.Data), &bookings); err != nil {
-		return nil, err
+	in := strings.TrimSpace(scanner.Text())
+	if in == "" {
+		return nil
 	}
+	if idx, err := strconv.Atoi(in); err == nil {
+		if idx >= 1 && idx <= len(bookings) {
+			return bookings[idx-1]
+		}
+		cliui.PrintError("ESCOLHA", "Número fora da lista.")
+		return nil
+	}
+	// Se não for número, trata como booking_id completo.
 	for _, b := range bookings {
-		if b.ID == bookingID {
-			return b, nil
+		if b.ID == in {
+			return b
 		}
 	}
-	return nil, fmt.Errorf("reserva %s não encontrada nesta empresa", bookingID)
+	cliui.PrintError("ESCOLHA", "Reserva não encontrada nesta empresa.")
+	return nil
 }
 
 // resolveDriverKey descobre a chave pública do motorista a partir da reserva.
-// Se a reserva tiver mais de um motorista (itinerário com várias caronas),
-// pede para escolher o trecho. Se não achar, cai no prompt manual.
-func resolveDriverKey(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet, bookingID string) (string, bool) {
-	b, err := findBooking(client, wallet, bookingID)
-	if err == nil {
-		var keys, labels []string
-		seen := map[string]bool{}
-		for _, seg := range b.Itinerary.Segments {
-			if seg.DriverToken == "" || seen[seg.DriverToken] {
-				continue
-			}
-			seen[seg.DriverToken] = true
-			keys = append(keys, seg.DriverToken)
-			labels = append(labels, fmt.Sprintf("%s → %s", seg.From, seg.To))
+// Se houver mais de um motorista (itinerário com várias caronas), pede para escolher.
+func resolveDriverKey(scanner *bufio.Scanner, b *domain.Booking) (string, bool) {
+	var keys, labels []string
+	seen := map[string]bool{}
+	for _, seg := range b.Itinerary.Segments {
+		if seg.DriverToken == "" || seen[seg.DriverToken] {
+			continue
 		}
-		switch len(keys) {
-		case 1:
-			return keys[0], true
-		case 0:
-			// segue para o fallback
-		default:
-			cliui.PrintInfo("Esta reserva tem mais de um motorista:")
-			for i, l := range labels {
-				fmt.Printf("  [%d] %s (%s)\n", i+1, l, cliui.ShortKey(keys[i]))
-			}
-			cliui.Prompt("Escolha o motorista (#): ")
-			if !scanner.Scan() {
-				return "", false
-			}
-			idx, err := strconv.Atoi(strings.TrimSpace(scanner.Text()))
-			if err != nil || idx < 1 || idx > len(keys) {
-				cliui.PrintError("ESCOLHA", "Opção inválida.")
-				return "", false
-			}
-			return keys[idx-1], true
-		}
+		seen[seg.DriverToken] = true
+		keys = append(keys, seg.DriverToken)
+		labels = append(labels, fmt.Sprintf("%s → %s", seg.From, seg.To))
 	}
 
-	cliui.PrintWarn("Não foi possível obter o motorista pela reserva; informe a chave manualmente.")
-	cliui.Prompt("Chave pública do motorista: ")
+	switch len(keys) {
+	case 1:
+		return keys[0], true
+	case 0:
+		cliui.PrintWarn("Não foi possível obter o motorista pela reserva; informe a chave manualmente.")
+		cliui.Prompt("Chave pública do motorista: ")
+		if !scanner.Scan() {
+			return "", false
+		}
+		key := strings.TrimSpace(scanner.Text())
+		return key, key != ""
+	}
+
+	cliui.PrintInfo("Esta reserva tem mais de um motorista:")
+	for i, l := range labels {
+		fmt.Printf("  [%d] %s (%s)\n", i+1, l, cliui.ShortKey(keys[i]))
+	}
+	cliui.Prompt("Escolha o motorista (#): ")
 	if !scanner.Scan() {
 		return "", false
 	}
-	key := strings.TrimSpace(scanner.Text())
-	return key, key != ""
+	idx, err := strconv.Atoi(strings.TrimSpace(scanner.Text()))
+	if err != nil || idx < 1 || idx > len(keys) {
+		cliui.PrintError("ESCOLHA", "Opção inválida.")
+		return "", false
+	}
+	return keys[idx-1], true
 }
 
 func main() {
@@ -690,14 +699,14 @@ func handleBalanceAndMint(client *Client, scanner *bufio.Scanner, wallet *crypto
 
 func handleSubmitReputation(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet) {
 	cliui.PrintSection("AVALIAR OU DENUNCIAR MOTORISTA (TX_REPUTATION)", cliui.Cyan)
-	cliui.Prompt("ID da reserva (booking_id): ")
-	if !scanner.Scan() {
+
+	booking := selectBooking(client, scanner, wallet)
+	if booking == nil {
 		return
 	}
-	bookingID := strings.TrimSpace(scanner.Text())
+	bookingID := booking.ID
 
-	//trocando solicitação de chave pública do motorista para função que resolve automaticamente
-	targetPub, ok := resolveDriverKey(client, scanner, wallet, bookingID)
+	targetPub, ok := resolveDriverKey(scanner, booking)
 	if !ok {
 		return
 	}
@@ -746,14 +755,14 @@ func handleSubmitReputation(client *Client, scanner *bufio.Scanner, wallet *cryp
 
 func handleReportDriverNoShow(client *Client, scanner *bufio.Scanner, wallet *crypto.Wallet) {
 	cliui.PrintSection("REGISTRAR AUSÊNCIA DE MOTORISTA (TX_NO_SHOW)", cliui.Yellow)
-	cliui.Prompt("ID da reserva (booking_id): ")
-	if !scanner.Scan() {
+
+	booking := selectBooking(client, scanner, wallet)
+	if booking == nil {
 		return
 	}
-	bookingID := strings.TrimSpace(scanner.Text())
+	bookingID := booking.ID
 
-	//trocando solicitação de chave pública do motorista para função que resolve automaticamente
-	absentPub, ok := resolveDriverKey(client, scanner, wallet, bookingID)
+	absentPub, ok := resolveDriverKey(scanner, booking)
 	if !ok {
 		return
 	}
